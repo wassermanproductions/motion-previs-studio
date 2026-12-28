@@ -96,6 +96,45 @@ function ytDlpPath() {
   return exe;
 }
 
+// yt-dlp needs a JavaScript runtime to solve YouTube's signature challenges.
+// Only Deno is enabled by default; without an explicit runtime the extractor
+// degrades and downloads can fail with HTTP 403. Prefer Deno, fall back to
+// Node (yt-dlp bundles the EJS solver), and look in the standard install
+// locations on top of PATH so a runtime installed after the app still works.
+function ytDlpJsRuntime() {
+  const exe = process.platform === 'win32' ? '.exe' : '';
+  const home = os.homedir();
+  const denoCandidates = [
+    resolveCommandOnPath('deno'),
+    path.join(home, '.deno', 'bin', `deno${exe}`),
+    process.platform === 'win32' && process.env.LOCALAPPDATA
+      ? path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links', 'deno.exe')
+      : null
+  ];
+  const nodeCandidates = [
+    resolveCommandOnPath('node'),
+    process.platform === 'win32' && process.env.ProgramFiles
+      ? path.join(process.env.ProgramFiles, 'nodejs', 'node.exe')
+      : null
+  ];
+  for (const [runtime, candidates] of [['deno', denoCandidates], ['node', nodeCandidates]]) {
+    for (const candidate of candidates) {
+      if (candidate && fs.existsSync(candidate)) {
+        return { runtime, path: candidate };
+      }
+    }
+  }
+  return null;
+}
+
+function ytDlpJsRuntimeArgs() {
+  const found = ytDlpJsRuntime();
+  if (found) return ['--js-runtimes', `${found.runtime}:${found.path}`];
+  throw new Error(
+    'URL import needs a JavaScript runtime for YouTube extraction. Install Deno (https://deno.com) or Node.js, then restart the app and try again.'
+  );
+}
+
 function workspaceRoot() {
   const dir = path.join(app.getPath('userData'), 'projects');
   fs.mkdirSync(dir, { recursive: true });
@@ -275,6 +314,7 @@ async function importUrl(url) {
   const outputTemplate = path.join(dir, '%(title).120B-%(id)s.%(ext)s');
 
   await run(ytDlpPath(), [
+    ...ytDlpJsRuntimeArgs(),
     '--ffmpeg-location',
     ffmpegPath(),
     '--output',
